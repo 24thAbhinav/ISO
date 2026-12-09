@@ -6,6 +6,14 @@ import Image from "next/image";
 import Masonry from "react-masonry-css";
 import ImageDetails from "./u/[slug]/_components/ImageDetails";
 import { useProfileStore } from "@/store/useProfileStore";
+import { getWaveDelay, useColumnCount } from "@/hooks/useColumnCount";
+
+const breakpointColumnsObj = {
+  default: 4,
+  1100: 3,
+  700: 2,
+  500: 1,
+};
 
 export default function InfiniteScrollGallery() {
   const photos = usePhotoGalleryStore((state) => state.photos);
@@ -72,12 +80,7 @@ export default function InfiniteScrollGallery() {
     return () => observer.disconnect();
   }, [fetchMore, hasMore, loading]);
 
-  const breakpointColumnsObj = {
-    default: 4,
-    1100: 3,
-    700: 2,
-    500: 1,
-  };
+  const columns = useColumnCount(breakpointColumnsObj);
 
   return (
     <div className="px-8 pb-24">
@@ -90,7 +93,7 @@ export default function InfiniteScrollGallery() {
           <div
             key={`${photo.id}-${index}`}
             className="mb-4 relative rounded-xl overflow-hidden cursor-pointer group border border-white/5 opacity-0 animate-fade-in-up"
-            style={{ animationDelay: `${(index % 12) * 60}ms` }}
+            style={{ animationDelay: `${getWaveDelay(index, columns)}ms` }}
             onClick={() => {
               store.setSelectedImage(photo);
               store.setImageDetailModalStatus(true);

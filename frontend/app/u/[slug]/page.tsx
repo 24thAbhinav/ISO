@@ -10,6 +10,13 @@ import Header from "./_components/Header";
 import ImageDetails from "./_components/ImageDetails";
 import { useRouter } from "next/navigation";
 import Masonry from "react-masonry-css";
+import { getWaveDelay, useColumnCount } from "@/hooks/useColumnCount";
+
+const breakpointColumnsObj = {
+  default: 3,
+  1100: 2,
+  700: 1,
+};
 
 function ProfilePage() {
   const store = useProfileStore();
@@ -26,11 +33,7 @@ function ProfilePage() {
     }
   }, [store.notFound, router]);
 
-  const breakpointColumnsObj = {
-    default: 3,
-    1100: 2,
-    700: 1,
-  };
+  const columns = useColumnCount(breakpointColumnsObj);
 
   if (store.notFound) {
     <div className="flex items-center justify-center min-h-screen">
@@ -68,7 +71,7 @@ function ProfilePage() {
                 <div
                   key={photo.id || index}
                   className={`relative mb-4 rounded-xl overflow-hidden cursor-pointer group border border-white/5 opacity-0 animate-fade-in-up ${photo.status === 'pending' ? "cursor-wait" : ""}`}
-                  style={{ animationDelay: `${(index % 12) * 60}ms` }}
+                  style={{ animationDelay: `${getWaveDelay(index, columns)}ms` }}
                   onClick={() => {
                     if (photo.status === 'pending') return;
                     store.setSelectedImage(photo);
