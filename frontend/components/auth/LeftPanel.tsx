@@ -6,7 +6,7 @@ const LeftPanel = () => (
       alt="login image"
       width={490}
       height={610}
-      className="w-full h-full rotate-[-78deg] scale-150 translate-y-[-20px] translate-x-[-130px]"
+      className="w-full h-full rotate-[-78deg] scale-150 translate-y-[-20px] translate-x-[-130px] animate-panel-drift"
     />
     <div className="absolute w-[490px] h-[198px] bottom-0 z-30 rounded-[20px] noise-overlay" />
 

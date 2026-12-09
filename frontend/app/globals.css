@@ -40,6 +40,29 @@ html {
   animation: fadeInUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes panelDrift {
+  0%,
+  100% {
+    rotate: -78deg;
+    scale: 1.5;
+  }
+  50% {
+    rotate: -68deg;
+    scale: 1.68;
+  }
+}
+
+.animate-panel-drift {
+  animation: panelDrift 20s ease-in-out infinite;
+  will-change: rotate, scale;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-panel-drift {
+    animation: none;
+  }
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
