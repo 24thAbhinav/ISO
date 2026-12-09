@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: iso-backend
+    env: node
+    rootDir: backend
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm run start
+    plan: free
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Set these in the Render dashboard (Environment tab) - never commit values here.
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: IMAGEKIT_PUBLICKEY
+        sync: false
+      - key: IMAGEKIT_PRIVATEKEY
+        sync: false
+      - key: IMAGEKIT_URLENDPOINT
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: REFRESH_TOKEN_SECRET
+        sync: false
