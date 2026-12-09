@@ -21,7 +21,7 @@ export const useUploadFiles = () => {
       location: photo.location,
       thumbnailUrl: URL.createObjectURL(photo.file),
       imageUrl: "",
-      status: 'preparing' as const,
+      status: 'pending' as const,
       isOptimistic: true,
       createdAt: new Date().toISOString(),
     }));

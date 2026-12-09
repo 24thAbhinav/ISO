@@ -67,10 +67,10 @@ function ProfilePage() {
               {photosToShow.map((photo, index) => (
                 <div
                   key={photo.id || index}
-                  className={`relative mb-4 rounded-xl overflow-hidden cursor-pointer group border border-white/5 opacity-0 animate-fade-in-up ${(photo.status === 'pending' || photo.status === 'preparing') ? "cursor-wait" : ""}`}
+                  className={`relative mb-4 rounded-xl overflow-hidden cursor-pointer group border border-white/5 opacity-0 animate-fade-in-up ${photo.status === 'pending' ? "cursor-wait" : ""}`}
                   style={{ animationDelay: `${(index % 12) * 60}ms` }}
                   onClick={() => {
-                    if (photo.status === 'pending' || photo.status === 'preparing') return;
+                    if (photo.status === 'pending') return;
                     store.setSelectedImage(photo);
                     store.setImageDetailModalStatus(true);
                   }}
@@ -82,24 +82,16 @@ function ProfilePage() {
                     height={500}
                     unoptimized
                     className={`w-full h-auto object-cover transition-all duration-700 ease-out ${
-                      photo.status === 'preparing' ? "blur-xl scale-110" : 
                       photo.status === 'pending' ? "opacity-60 grayscale blur-sm" : 
                       photo.status === 'failed' ? "opacity-50 grayscale contrast-50" : 
                       "group-hover:scale-110"
                     }`}
                   />
 
-                  {photo.status === 'preparing' && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-white/5 backdrop-blur-md">
-                      <div className="w-6 h-6 border-2 border-white/40 border-t-white rounded-full animate-spin mb-2" />
-                      <p className="text-[10px] font-family-neue font-medium tracking-[0.2em] uppercase text-white">Preparing</p>
-                    </div>
-                  )}
-
                   {photo.status === 'pending' && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/40 backdrop-blur-[2px]">
                       <div className="w-6 h-6 border-2 border-white/20 border-t-white rounded-full animate-spin mb-2" />
-                      <p className="text-[10px] font-family-neue font-medium tracking-[0.2em] uppercase text-white/80">Processing</p>
+                      <p className="text-[10px] font-family-neue font-medium tracking-[0.2em] uppercase text-white/80">Uploading</p>
                     </div>
                   )}
 

@@ -19,7 +19,7 @@ export type PhotoFromDB = {
   uploaderProfilePic?: string;
   uploaderSlug?: string;
   isProcessing?: boolean; // We'll keep this for UI convenience
-  status?: 'preparing' | 'pending' | 'completed' | 'failed';
+  status?: 'pending' | 'completed' | 'failed';
   batch_id?: string;
 };
 
