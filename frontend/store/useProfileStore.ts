@@ -25,6 +25,7 @@ interface ProfileState {
 
   setGallery: (photos: PhotoFromDB[]) => void;
   addToGallery: (photos: PhotoFromDB[]) => void;
+  patchGalleryPhoto: (id: number, patch: Partial<PhotoFromDB>) => void;
   resetUploadQueue: () => void;
   setUploadQueue: (photos: PhotosFromUploadQueue[]) => void;
   setCurrentIndex: (index: number) => void;
@@ -62,6 +63,10 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
   addToGallery: (photos) =>
     set((state) => ({
       gallery: [...state.gallery, ...photos],
+    })),
+  patchGalleryPhoto: (id, patch) =>
+    set((state) => ({
+      gallery: state.gallery.map((photo) => (photo.id === id ? { ...photo, ...patch } : photo)),
     })),
   resetUploadQueue: () => set({ uploadQueue: [] }),
 

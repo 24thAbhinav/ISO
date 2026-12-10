@@ -1,34 +1,28 @@
 import { Worker } from "bullmq";
 import { redis } from "../lib/redis";
-
-import { generateThumbnail, savePhoto, failPhoto } from "../utils/image";
-
-
+import { failPhoto, processPhoto } from "../services/photoProcessing";
 
 const worker = new Worker("uploadQueue", async (job) => {
-    const { userId, photoId, imageUrl, metadata } = job.data;
-    console.log(`[Worker] 🛠️ Processing job ${job.id} for userId: ${userId}...`);
+    const { photoId } = job.data;
+    console.log(`[Worker] Processing photo ${photoId} (job ${job.id}, attempt ${job.attemptsMade + 1})...`);
 
-    try {
-        await savePhoto({
-            photoId,
-            userId,
-            imageUrl,
-            thumbnailUrl: generateThumbnail(imageUrl),
-            metadata
-        });
-        return { success: true };
-    } catch (error) {
-        console.error(`[Worker] ❌ Error in job ${job.id}:`, error);
-        if (photoId) await failPhoto(photoId);
-        throw error;
-    }
-}, { connection: redis });
+    await processPhoto(photoId);
 
-worker.on("completed", (job) => {
-    console.log(`[Worker] ✅ Job ${job.id} (Image: ${job.data.metadata?.title || 'Untitled'}) completed successfully.`);
+    return { success: true };
+}, {
+    connection: redis,
+    concurrency: 2,
 });
 
-worker.on("failed", (job, err) => {
-    console.error(`[Worker] 💀 Job ${job?.id} failed definitely:`, err.message);
+worker.on("completed", (job) => {
+    console.log(`[Worker] Job ${job.id} (photo ${job.data.photoId}) completed successfully.`);
+});
+
+worker.on("failed", async (job, err) => {
+    console.error(`[Worker] Job ${job?.id} (photo ${job?.data?.photoId}) failed:`, err.message);
+
+    if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
+        await failPhoto(job.data.photoId);
+        console.error(`[Worker] Photo ${job.data.photoId} marked as failed after all attempts.`);
+    }
 });

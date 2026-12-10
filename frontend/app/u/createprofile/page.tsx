@@ -1,6 +1,8 @@
 "use client";
 import React, { useState, useEffect } from "react";
 import api from "@/lib/api";
+import axios from "axios";
+import { MAX_UPLOAD_FILE_SIZE } from "@/constants/upload";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 
@@ -56,32 +58,30 @@ const CreateProfilePage = () => {
     setLoading(true);
     try {
       console.log("Submitting profile to:", api.defaults.baseURL + "/api/createProfile");
-      const submissionData = new FormData();
 
-      // Add text fields
-      Object.entries(formData).forEach(([key, value]) => {
-        if (Array.isArray(value)) {
-          // Flatten array for backend if needed or send as JSON
-          submissionData.append(key, JSON.stringify(value));
-        } else {
-          submissionData.append(key, value as string);
-        }
-      });
+      const submissionData: Record<string, unknown> = { ...formData };
 
-      // Add profile picture file if exists
       if (profileFile) {
-        submissionData.append("profilePic", profileFile);
+        if (profileFile.size > MAX_UPLOAD_FILE_SIZE) {
+          toast.error("Profile photo must be under 10MB");
+          return;
+        }
+
+        const authRes = await api.post("/api/profile/uploadAuth", {
+          fileName: profileFile.name,
+          contentType: profileFile.type,
+          fileSize: profileFile.size,
+        });
+        const { key, uploadUrl } = authRes.data;
+
+        await axios.put(uploadUrl, profileFile, {
+          headers: { "Content-Type": profileFile.type },
+        });
+
+        submissionData.profilePic = key;
       }
 
-      const res = await api.post(
-        `/api/createProfile`,
-        submissionData,
-        {
-          headers: {
-            "Content-Type": "multipart/form-data",
-          }
-        }
-      );
+      const res = await api.post(`/api/createProfile`, submissionData);
 
       if (res.data?.slug) {
         toast.success("Profile created successfully!");

@@ -5,7 +5,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useProfileStore } from "@/store/useProfileStore";
 import { useUploadFiles } from "@/hooks/useUploadFiles";
 
-import { MAX_UPLOAD_FILES, UPLOAD_TAGS } from "@/constants/upload";
+import { MAX_UPLOAD_FILES, MAX_UPLOAD_FILE_SIZE, UPLOAD_TAGS } from "@/constants/upload";
+import toast from "react-hot-toast";
 
 interface UploadImageModalProps {
   slug: string;
@@ -43,7 +44,15 @@ const UploadImageModal: React.FC<UploadImageModalProps> = ({ slug }) => {
     const remainingSlots = MAX_UPLOAD_FILES - store.uploadQueue.length;
     if (remainingSlots <= 0) return;
 
-    const selectedFiles = Array.from(e.target.files || []).slice(0, remainingSlots);
+    const pickedFiles = Array.from(e.target.files || []);
+    const oversized = pickedFiles.filter((file) => file.size > MAX_UPLOAD_FILE_SIZE);
+    if (oversized.length > 0) {
+      toast.error(`${oversized.map((file) => file.name).join(", ")} exceed${oversized.length > 1 ? "" : "s"} 10MB`);
+    }
+
+    const selectedFiles = pickedFiles
+      .filter((file) => file.size <= MAX_UPLOAD_FILE_SIZE)
+      .slice(0, remainingSlots);
     const newQueue = selectedFiles.map((file) => ({
       file,
       title: "",
@@ -61,8 +70,14 @@ const UploadImageModal: React.FC<UploadImageModalProps> = ({ slug }) => {
     const remainingSlots = MAX_UPLOAD_FILES - store.uploadQueue.length;
     if (remainingSlots <= 0) return;
 
-    const droppedFiles = Array.from(e.dataTransfer.files)
-      .filter((f) => f.type.startsWith("image/"))
+    const droppedImages = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
+    const oversized = droppedImages.filter((file) => file.size > MAX_UPLOAD_FILE_SIZE);
+    if (oversized.length > 0) {
+      toast.error(`${oversized.map((file) => file.name).join(", ")} exceed${oversized.length > 1 ? "" : "s"} 10MB`);
+    }
+
+    const droppedFiles = droppedImages
+      .filter((file) => file.size <= MAX_UPLOAD_FILE_SIZE)
       .slice(0, remainingSlots);
 
     const newQueue = droppedFiles.map((file) => ({
@@ -209,7 +224,7 @@ const UploadImageModal: React.FC<UploadImageModalProps> = ({ slug }) => {
                     </svg>
                   </div>
                   <p className="text-white/70 text-sm font-medium mb-1">Drop images here or <span className="text-white underline underline-offset-2 decoration-white/30">browse</span></p>
-                  <p className="text-white/25 text-xs">Up to {MAX_UPLOAD_FILES} images · JPG, PNG, WebP</p>
+                  <p className="text-white/25 text-xs">Up to {MAX_UPLOAD_FILES} images · JPG, PNG, WebP · max 10MB each</p>
 
                   <input
                     ref={fileInputRef}

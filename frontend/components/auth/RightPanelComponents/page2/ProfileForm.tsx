@@ -88,7 +88,7 @@ const ProfileForm = () => {
                   className="hidden"
                 />
               </label>
-              <span className="text-[9px] text-white/20 font-family-neue uppercase tracking-wider">Max 5MB</span>
+              <span className="text-[9px] text-white/20 font-family-neue uppercase tracking-wider">Max 10MB</span>
             </div>
           </div>
         </div>

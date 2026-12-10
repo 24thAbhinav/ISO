@@ -3,30 +3,107 @@ import dotenv from "dotenv";
 import cors from "cors";
 import bcrypt from "bcrypt";
 import pool from "./lib/db";
-import imagekit from "./lib/imagekit";
 import cookieParser from "cookie-parser";
 import { randomUUID } from "crypto";
-import { signupSchema, loginSchema, createUserProfileSchema, photoMetadataArraySchema } from "./lib/schemas";
+import {
+  signupSchema,
+  loginSchema,
+  createUserProfileSchema,
+  uploadAuthSchema,
+  profileUploadAuthSchema,
+  uploadCompleteSchema,
+} from "./lib/schemas";
 import { initializeDatabase } from "./lib/db";
-import { uploadQueue } from "./queue/uploadQueue";
 import { authenticateToken } from "./middleware/auth";
 import { authLimiter } from "./middleware/rateLimiters";
-import { upload } from "./middleware/upload";
 import { generateAccessToken, generateRefreshToken, hashRefreshToken } from "./services/authService";
 import { AuthRequest } from "./types/auth";
 import { clearRefreshTokenCookie, setRefreshTokenCookie } from "./utils/authCookies";
+import { PutObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import {
+  buildOriginalKey,
+  buildProfileKey,
+  isOwnedUploadKey,
+  PRESIGNED_URL_EXPIRY_SECONDS,
+  resolveStoredImageUrl,
+  s3,
+  S3_BUCKET,
+} from "./lib/s3";
+import { summarizeBatchStatus, toPublicPhoto } from "./utils/photo";
+import { completePhotoUpload } from "./services/photoUpload";
 
 dotenv.config();
 
 const app = express();
+
+// Parses JSON request bodies into req.body.
+// e.g. '{"bio":"hi"}' -> req.body = { bio: "hi" }
 app.use(express.json());
+// Allows the configured frontend origin (credentials enabled for the refresh-token cookie).
+// e.g. request from http://localhost:3000 with cookies -> Access-Control-Allow-Origin + credentials headers
 app.use(cors({ origin: process.env.FRONTEND_URL, credentials: true }));
+// Parses cookies into req.cookies (used for the refresh token).
+// e.g. 'refresh_token=abc123' -> req.cookies.refresh_token === "abc123"
 app.use(cookieParser());
 
+// Logs every incoming request with method and URL.
 app.use((req, res, next) => {
   console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
   next();
 });
+
+// In: response + user ({ id, email, slug }).
+// Out: access token; side effects are a new refresh token row and its httpOnly cookie.
+// e.g. issueSession(res, { id: 12, email: "a@b.com", slug: "alice_x1" })
+//      -> "<jwt>" (and a refresh_token cookie is set)
+const issueSession = async (
+  res: Response,
+  user: { id: number; email: string; slug: string }
+): Promise<string> => {
+  const accessToken = generateAccessToken(user);
+  const rawRefreshToken = await generateRefreshToken(user.id);
+  setRefreshTokenCookie(res, rawRefreshToken);
+  return accessToken;
+};
+
+// In: tags as a JSON string, a comma-separated string, or any other value.
+// Out: the parsed array when possible, otherwise the value unchanged.
+// e.g. '["street","night"]' -> ["street","night"]
+//      "street, night"     -> ["street","night"]
+//      ["street"]          -> ["street"]
+const normalizeTags = (tags: unknown) => {
+  if (typeof tags !== "string") return tags;
+  try {
+    return JSON.parse(tags);
+  } catch {
+    return tags.split(",").map((t) => t.trim());
+  }
+};
+
+// In: a client-supplied profilePic key + the authenticated user id.
+// Out: true when a pic is set but is not under profiles/{userId}/.
+// e.g. ("profiles/12/abc.webp", 12) -> false; ("profiles/13/abc.webp", 12) -> true; (undefined, 12) -> false
+const hasInvalidProfilePicKey = (profilePic: string | undefined, userId: number): boolean =>
+  !!profilePic && !isOwnedUploadKey(profilePic, userId, "profiles");
+
+// In: socialLinks as a JSON string (legacy/multipart clients) or an object.
+// Out: the object, or an empty object when nothing was sent.
+// e.g. '{"twitter":"x"}' -> { twitter: "x" }; { twitter: "x" } -> { twitter: "x" }; undefined -> {}
+const parseSocialLinks = (socialLinks: unknown) =>
+  typeof socialLinks === "string" ? JSON.parse(socialLinks) : socialLinks || {};
+
+// In: object key, content type and exact byte length.
+// Out: a presigned single-part PUT URL; the client must send matching
+// Content-Type/Content-Length and must not send the app's Authorization header.
+// e.g. ("photos/12/u1/original.jpg", "image/jpeg", 2048)
+//      -> "https://bucket.s3.us-east-1.amazonaws.com/photos/12/u1/original.jpg?X-Amz-Algorithm=...&X-Amz-Signature=..."
+const presignPutObject = (key: string, contentType: string, contentLength: number) =>
+  getSignedUrl(
+    s3,
+    new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, ContentType: contentType, ContentLength: contentLength }),
+    { expiresIn: PRESIGNED_URL_EXPIRY_SECONDS }
+  );
 
 app.post("/api/auth/signup", authLimiter, async (req: Request, res: Response) => {
   try {
@@ -47,10 +124,7 @@ app.post("/api/auth/signup", authLimiter, async (req: Request, res: Response) =>
     );
 
     const newUser = result.rows[0];
-    const accessToken = generateAccessToken({ id: newUser.id, email, slug: newUser.slug });
-    const rawRefreshToken = await generateRefreshToken(newUser.id);
-
-    setRefreshTokenCookie(res, rawRefreshToken);
+    const accessToken = await issueSession(res, { id: newUser.id, email, slug: newUser.slug });
 
     res.status(201).json({ message: "Signup successful", token: accessToken, slug: newUser.slug, hasProfile: false });
   } catch (error) {
@@ -72,10 +146,7 @@ app.post("/api/auth/login", authLimiter, async (req: Request, res: Response) => 
     const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid) return res.status(401).json({ error: "Invalid email or password" });
 
-    const accessToken = generateAccessToken({ id: user.id, email, slug: user.slug });
-    const rawRefreshToken = await generateRefreshToken(user.id);
-
-    setRefreshTokenCookie(res, rawRefreshToken);
+    const accessToken = await issueSession(res, { id: user.id, email, slug: user.slug });
 
     res.json({ message: "Login successful", token: accessToken, slug: user.slug, hasProfile: !!user.bio });
   } catch (error) {
@@ -119,10 +190,7 @@ app.post("/api/auth/refresh", async (req: Request, res: Response) => {
     const userResult = await pool.query("SELECT email, slug FROM users WHERE id = $1", [tokenData.user_id]);
     const user = userResult.rows[0];
 
-    const newAccessToken = generateAccessToken({ id: tokenData.user_id, email: user.email, slug: user.slug });
-    const newRawRefreshToken = await generateRefreshToken(tokenData.user_id);
-
-    setRefreshTokenCookie(res, newRawRefreshToken);
+    const newAccessToken = await issueSession(res, { id: tokenData.user_id, email: user.email, slug: user.slug });
 
     res.json({ token: newAccessToken });
   } catch (err) {
@@ -156,7 +224,8 @@ app.get("/api/getProfile/:slug", async (req: Request, res: Response) => {
 
     if (result.rows.length === 0) return res.status(404).json({ error: "Profile not found" });
 
-    res.json({ profile: result.rows[0] });
+    const profile = result.rows[0];
+    res.json({ profile: { ...profile, profilePic: resolveStoredImageUrl(profile.profilePic) } });
   } catch (error) {
     res.status(500).json({ error: "Failed to fetch profile" });
   }
@@ -177,15 +246,9 @@ app.get("/api/getSlug", authenticateToken, async (req: AuthRequest, res: Respons
   }
 });
 
-app.post("/api/createProfile", authenticateToken, upload.single("profilePic"), async (req: AuthRequest, res: Response) => {
+app.post("/api/createProfile", authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
-    if (typeof req.body.tags === 'string') {
-      try {
-        req.body.tags = JSON.parse(req.body.tags);
-      } catch (e) {
-        req.body.tags = req.body.tags.split(',').map((t: string) => t.trim());
-      }
-    }
+    req.body.tags = normalizeTags(req.body.tags);
 
     const profileInfo = createUserProfileSchema.safeParse(req.body);
     if (!profileInfo.success) return res.status(400).json({ error: profileInfo.error.issues[0].message });
@@ -193,13 +256,8 @@ app.post("/api/createProfile", authenticateToken, upload.single("profilePic"), a
     const { bio, location, birthDate, tags, twitter, instagram, linkedin } = profileInfo.data;
     let { profilePic } = req.body;
 
-    if (req.file) {
-      const uploadResponse = await imagekit.upload({
-        file: req.file.buffer,
-        fileName: `profile_${req.user?.slug}_${Date.now()}`,
-        folder: "/profiles",
-      });
-      profilePic = uploadResponse.url;
+    if (hasInvalidProfilePicKey(profilePic, req.user!.id)) {
+      return res.status(400).json({ error: "Invalid profile picture key" });
     }
 
     await pool.query(
@@ -214,23 +272,18 @@ app.post("/api/createProfile", authenticateToken, upload.single("profilePic"), a
   }
 });
 
-app.put("/api/updateProfile", authenticateToken, upload.single("profilePic"), async (req: AuthRequest, res: Response) => {
+app.put("/api/updateProfile", authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
     const { bio, location, birthDate, socialLinks } = req.body;
     let { profilePic } = req.body;
 
-    if (req.file) {
-      const uploadResponse = await imagekit.upload({
-        file: req.file.buffer,
-        fileName: `update_${req.user?.slug}_${Date.now()}`,
-        folder: "/profiles",
-      });
-      profilePic = uploadResponse.url;
+    if (hasInvalidProfilePicKey(profilePic, req.user!.id)) {
+      return res.status(400).json({ error: "Invalid profile picture key" });
     }
 
-    const { twitter, instagram, linkedin } = typeof socialLinks === 'string' ? JSON.parse(socialLinks) : socialLinks || {};
+    const { twitter, instagram, linkedin } = parseSocialLinks(socialLinks);
 
-    await pool.query(
+    const result = await pool.query(
       `UPDATE users SET 
         bio = COALESCE($1, bio),
         location = COALESCE($2, location),
@@ -239,63 +292,67 @@ app.put("/api/updateProfile", authenticateToken, upload.single("profilePic"), as
         twitter = COALESCE($5, twitter),
         instagram = COALESCE($6, instagram),
         linkedin = COALESCE($7, linkedin)
-      WHERE id = $8`,
+      WHERE id = $8
+      RETURNING profile_pic`,
       [bio, location, birthDate, profilePic, twitter, instagram, linkedin, req.user?.id]
     );
 
-    res.json({ success: true, message: "Profile updated successfully", profilePic });
+    res.json({
+      success: true,
+      message: "Profile updated successfully",
+      profilePic: resolveStoredImageUrl(result.rows[0]?.profile_pic),
+    });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: "Failed to update profile" });
   }
 });
 
-app.get("/api/photo/uploadAuth", authenticateToken, (req, res) => {
-  const authParams = imagekit.getAuthenticationParameters();
-  res.send({
-    ...authParams,
-    publicKey: process.env.IMAGEKIT_PUBLICKEY
-  });
+app.post("/api/profile/uploadAuth", authenticateToken, async (req: AuthRequest, res: Response) => {
+  try {
+    const parsed = profileUploadAuthSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+
+    const { contentType, fileSize } = parsed.data;
+    const key = buildProfileKey(req.user!.id, randomUUID(), contentType);
+
+    const uploadUrl = await presignPutObject(key, contentType, fileSize);
+
+    res.json({ key, uploadUrl, expiresIn: PRESIGNED_URL_EXPIRY_SECONDS });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "Failed to create upload authorization" });
+  }
 });
 
-app.post("/api/photo/uploadPhotos", authenticateToken, async (req: AuthRequest, res: Response) => {
+app.post("/api/photo/uploadAuth", authenticateToken, async (req: AuthRequest, res: Response) => {
+  const parsed = uploadAuthSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+
+  const userId = req.user!.id;
+  const batchId = randomUUID();
+  const client = await pool.connect();
+
   try {
-    const { metadata, jobIds, slug } = req.body;
+    await client.query("BEGIN");
 
-    if (!metadata || metadata.length === 0) {
-      return res.status(400).json({ error: "No metadata provided" });
-    }
-
-    const metadataResult = photoMetadataArraySchema.safeParse(metadata);
-    if (!metadataResult.success) {
-      return res.status(400).json({
-        error: "Invalid metadata provided",
-        details: metadataResult.error.issues.map(i => i.message)
-      });
-    }
-
-    const validMetadata = metadataResult.data;
-    const parsedJobIds = jobIds || [];
-
-    const incomingTags = Array.from(new Set(validMetadata.flatMap(meta => meta.tags || [])));
+    const incomingTags = Array.from(new Set(parsed.data.files.flatMap((f) => f.metadata.tags || [])));
     if (incomingTags.length > 0) {
-
-      const userResult = await pool.query("SELECT tags FROM users WHERE id = $1", [req.user?.id]);
+      const userResult = await client.query("SELECT tags FROM users WHERE id = $1", [userId]);
       const currentTags = userResult.rows[0]?.tags || [];
-
       const mergedTags = Array.from(new Set([...currentTags, ...incomingTags]));
-
-      await pool.query("UPDATE users SET tags = $1::jsonb WHERE id = $2", [JSON.stringify(mergedTags), req.user?.id]);
+      await client.query("UPDATE users SET tags = $1::jsonb WHERE id = $2", [JSON.stringify(mergedTags), userId]);
     }
 
-    const batchId = req.body.batchId || randomUUID();
+    const uploads = [];
+    for (const file of parsed.data.files) {
+      const uploadId = randomUUID();
+      const key = buildOriginalKey(userId, uploadId, file.contentType);
+      const meta = file.metadata;
 
-    const jobs = await Promise.all(validMetadata.map(async (meta, index) => {
-      const jobId = parsedJobIds[index] || randomUUID();
-
-      const photoResult = await pool.query(
-        `INSERT INTO photos (title, tags, location, cameraname, iso, aperture, shutterspeed, lens, thumbnail_url, image_url, user_id, batch_id, status) 
-         VALUES ($1, $2::jsonb, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) 
+      const insert = await client.query(
+        `INSERT INTO photos (title, tags, location, cameraname, iso, aperture, shutterspeed, lens, image_key, thumbnail_key, user_id, batch_id, status)
+         VALUES ($1, $2::jsonb, $3, $4, $5, $6, $7, $8, $9, NULL, $10, $11, 'uploading')
          RETURNING id`,
         [
           meta.title || "Untitled",
@@ -306,39 +363,38 @@ app.post("/api/photo/uploadPhotos", authenticateToken, async (req: AuthRequest, 
           meta.cameraDetails?.aperture || "",
           meta.cameraDetails?.shutterspeed || "",
           meta.cameraDetails?.lens || "",
-          "",
-          meta.imageUrl,
-          req.user?.id,
+          key,
+          userId,
           batchId,
-          "pending"
         ]
       );
 
-      const photoId = photoResult.rows[0].id;
+      const uploadUrl = await presignPutObject(key, file.contentType, file.fileSize);
 
-      return {
-        name: "uploadImage",
-        data: {
-          photoId,
-          userId: req.user?.id,
-          imageUrl: meta.imageUrl,
-          metadata: meta,
-        },
-        opts: {
-          jobId,
-          attempts: 3,
-          backoff: { type: "exponential", delay: 2000 },
-          removeOnComplete: true,
-          removeOnFail: false
-        },
-      };
-    }));
+      uploads.push({ photoId: insert.rows[0].id, key, uploadUrl });
+    }
 
-    await uploadQueue.addBulk(jobs);
-    return res.status(201).json({ message: "Uploading your Images", batchId });
+    await client.query("COMMIT");
+    res.status(201).json({ batchId, uploads });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error(error);
+    res.status(500).json({ error: "Failed to create upload authorization" });
+  } finally {
+    client.release();
+  }
+});
+
+app.post("/api/photo/uploadComplete", authenticateToken, async (req: AuthRequest, res: Response) => {
+  try {
+    const parsed = uploadCompleteSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+
+    const result = await completePhotoUpload(parsed.data.photoId, req.user!.id);
+    res.status(result.status).json(result.body);
   } catch (error) {
     console.error(error);
-    res.status(500).json({ error: "Failed to upload photos" });
+    res.status(500).json({ error: "Failed to complete upload" });
   }
 });
 
@@ -346,18 +402,19 @@ app.get("/api/photo/status/:batchId", authenticateToken, async (req: AuthRequest
   try {
     const { batchId } = req.params;
     const result = await pool.query(
-      "SELECT id, status FROM photos WHERE batch_id = $1 AND user_id = $2",
+      `SELECT id, status, image_key, thumbnail_key, image_url, thumbnail_url
+       FROM photos WHERE batch_id = $1 AND user_id = $2 ORDER BY id`,
       [batchId, req.user?.id]
     );
 
-    const photos = result.rows;
-    if (photos.length === 0) return res.json({ allSettled: false, statuses: [] });
+    const photos = result.rows.map(toPublicPhoto) as {
+      id: number;
+      status: string;
+      imageUrl: string | null;
+      thumbnailUrl: string | null;
+    }[];
 
-    const allSettled = photos.every((p) => p.status === "completed" || p.status === "failed");
-    const allCompleted = photos.every((p) => p.status === "completed");
-    const anyFailed = photos.some((p) => p.status === "failed");
-
-    res.json({ allSettled, allCompleted, anyFailed, count: photos.length });
+    res.json({ batchId, ...summarizeBatchStatus(photos), photos });
   } catch (error) {
     res.status(500).json({ error: "Failed to check job status" });
   }
@@ -370,13 +427,15 @@ app.get("/api/photo/getPhotos/:slug", async (req: Request, res: Response) => {
     if (userResult.rows.length === 0) return res.status(404).json({ error: "Profile not found" });
 
     const photosResult = await pool.query(
-      `SELECT id, title, tags, thumbnail_url as "thumbnailUrl", image_url as "imageUrl", 
+      `SELECT id, title, tags, thumbnail_url, image_url, thumbnail_key, image_key,
               location, cameraname, lens, aperture, iso, shutterspeed, status, batch_id, created_at as "createdAt"
        FROM photos WHERE user_id = $1 ORDER BY created_at DESC`,
       [userResult.rows[0].id]
     );
 
-    res.json({ photos: photosResult.rows, uploaderEmail: userResult.rows[0].email });
+    const photos = photosResult.rows.map(toPublicPhoto);
+
+    res.json({ photos, uploaderEmail: userResult.rows[0].email });
   } catch (error) {
     res.status(500).json({ error: "Failed to fetch photos" });
   }
@@ -387,7 +446,7 @@ app.get("/api/photo/getInfinitePhotos", async (req: Request, res: Response) => {
     const skip = parseInt(req.query.skip as string) || 0;
     const take = parseInt(req.query.take as string) || 20;
     const result = await pool.query(
-      `SELECT p.id, p.title, p.tags, p.thumbnail_url as "thumbnailUrl", p.image_url as "imageUrl", 
+      `SELECT p.id, p.title, p.tags, p.thumbnail_url, p.image_url, p.thumbnail_key, p.image_key,
               p.location, p.cameraname, p.lens, p.aperture, p.iso, p.shutterspeed, p.created_at as "createdAt",
               u.name as "uploaderName", u.profile_pic as "uploaderProfilePic", u.slug as "uploaderSlug"
        FROM photos p
@@ -395,7 +454,13 @@ app.get("/api/photo/getInfinitePhotos", async (req: Request, res: Response) => {
        ORDER BY p.created_at DESC LIMIT $1 OFFSET $2`,
       [take, skip]
     );
-    res.json(result.rows);
+
+    res.json(
+      result.rows.map(({ uploaderProfilePic, ...row }) => ({
+        ...toPublicPhoto(row),
+        uploaderProfilePic: resolveStoredImageUrl(uploaderProfilePic),
+      }))
+    );
   } catch (error) {
     res.status(500).json({ error: "Could not fetch photos" });
   }

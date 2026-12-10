@@ -48,3 +48,11 @@ CREATE INDEX IF NOT EXISTS idx_photos_user_id ON photos(user_id);
 CREATE INDEX IF NOT EXISTS idx_photos_created_at ON photos(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_hashed_token ON refresh_tokens(hashed_token);
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens(user_id);
+
+-- S3 migration (idempotent upgrades for existing installations)
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS image_key TEXT;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS thumbnail_key TEXT;
+ALTER TABLE photos ALTER COLUMN image_url DROP NOT NULL;
+ALTER TABLE photos ALTER COLUMN thumbnail_url DROP NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_photos_batch_id ON photos(batch_id);
+CREATE INDEX IF NOT EXISTS idx_photos_status ON photos(status);

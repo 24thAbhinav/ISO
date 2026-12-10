@@ -1,63 +1,32 @@
-import imagekit from "../lib/imagekit";
-import pool from "../lib/db";
+import sharp from "sharp";
+import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { s3, S3_BUCKET } from "../lib/s3";
 
-export const generateThumbnail = (originalUrl: string): string => {
-  const thumbnailUrl = `${originalUrl}?tr=w-400,q-70,f-webp`;
-  return thumbnailUrl;
-};
+export const THUMBNAIL_WIDTH = 400;
+export const THUMBNAIL_WEBP_QUALITY = 70;
 
-type SavePhotoParams = {
-  userId: number;
-  photoId?: number;
-  imageUrl: string;
-  thumbnailUrl: string;
-  metadata: any;
-};
+// Uploads are capped at 10MB, so buffering the original is safe and keeps sharp's input simple.
+export const createThumbnailBuffer = async (source: Buffer): Promise<Buffer> =>
+  sharp(source)
+    .rotate()
+    .resize({ width: THUMBNAIL_WIDTH, withoutEnlargement: true })
+    .webp({ quality: THUMBNAIL_WEBP_QUALITY })
+    .toBuffer();
 
-export const savePhoto = async ({ userId, photoId, imageUrl, thumbnailUrl, metadata }: SavePhotoParams) => {
-  if (photoId) {
-    const result = await pool.query(
-      `UPDATE photos SET 
-        thumbnail_url = $1, 
-        image_url = $2, 
-        status = 'completed' 
-       WHERE id = $3 AND user_id = $4 
-       RETURNING id, title, status`,
-      [thumbnailUrl, imageUrl, photoId, userId]
-    );
-    const photo = result.rows[0];
-    console.log(`[DB] ✅ Photo ID ${photoId} marked as COMPLETED.`);
-    return photo;
-  }
+export const generateThumbnail = async (imageKey: string, thumbnailKey: string): Promise<void> => {
+  const original = await s3.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: imageKey }));
+  if (!original.Body) throw new Error("Empty S3 object body");
 
-  const result = await pool.query(
-    `INSERT INTO photos (title, tags, location, cameraname, iso, aperture, shutterspeed, lens, thumbnail_url, image_url, user_id, status) 
-     VALUES ($1, $2::jsonb, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'completed') 
-     RETURNING id, title, tags, thumbnail_url as "thumbnailUrl", image_url as "imageUrl", created_at as "createdAt"`,
-    [
-      metadata.title || "Untitled",
-      JSON.stringify(metadata.tags || []),
-      metadata.location || "",
-      metadata.cameraDetails?.cameraname || "",
-      metadata.cameraDetails?.iso || "",
-      metadata.cameraDetails?.aperture || "",
-      metadata.cameraDetails?.shutterspeed || "",
-      metadata.cameraDetails?.lens || "",
-      thumbnailUrl,
-      imageUrl,
-      userId,
-    ]
+  const originalBuffer = Buffer.from(await original.Body.transformToByteArray());
+  const thumbnailBuffer = await createThumbnailBuffer(originalBuffer);
+
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: S3_BUCKET,
+      Key: thumbnailKey,
+      Body: thumbnailBuffer,
+      ContentType: "image/webp",
+      CacheControl: "public, max-age=31536000, immutable",
+    })
   );
-
-  const photo = result.rows[0];
-  console.log(`[DB] 💾 Photo '${photo.title}' saved to database for userId: ${userId} (ID: ${photo.id})`);
-  return photo;
-};
-
-export const failPhoto = async (photoId: number) => {
-  await pool.query(
-    "UPDATE photos SET status = 'failed' WHERE id = $1",
-    [photoId]
-  );
-  console.log(`[DB] 💀 Photo ID ${photoId} marked as FAILED.`);
 };

@@ -1,4 +1,5 @@
 import api from "@/lib/api";
+import { toUiPhotoStatus } from "@/lib/photoStatus";
 import { useParams } from "next/navigation";
 import { useEffect } from "react";
 import { useProfileStore } from "@/store/useProfileStore";
@@ -27,7 +28,11 @@ export const useProfile = () => {
           store.setCanEdit(isOwner);
 
           const photoRes = await api.get(`/api/photo/getPhotos/${slug}`);
-          store.setGallery(photoRes.data.photos || []);
+          const photos = (photoRes.data.photos || []).map((photo: { status?: string }) => ({
+            ...photo,
+            status: toUiPhotoStatus(photo.status),
+          }));
+          store.setGallery(photos);
         }
       } catch (err: any) {
         console.error("Profile fetch failed!", err.message);

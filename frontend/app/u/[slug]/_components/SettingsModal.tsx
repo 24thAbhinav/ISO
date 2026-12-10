@@ -1,6 +1,8 @@
 "use client";
 import React, { useState, useEffect, useRef } from "react";
 import api from "@/lib/api";
+import axios from "axios";
+import { MAX_UPLOAD_FILE_SIZE } from "@/constants/upload";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
 import { useProfileStore } from "@/store/useProfileStore";
@@ -78,23 +80,39 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
     e.preventDefault();
     setLoading(true);
     try {
-      const submissionData = new FormData();
-      submissionData.append("bio", formData.bio);
-      submissionData.append("location", formData.location);
-      submissionData.append("birthDate", formData.birthDate);
-      submissionData.append("socialLinks", JSON.stringify({
-        twitter: formData.twitter,
-        instagram: formData.instagram,
-        linkedin: formData.linkedin,
-        email: formData.email,
-      }));
+      const submissionData: Record<string, unknown> = {
+        bio: formData.bio,
+        location: formData.location,
+        birthDate: formData.birthDate,
+        socialLinks: {
+          twitter: formData.twitter,
+          instagram: formData.instagram,
+          linkedin: formData.linkedin,
+          email: formData.email,
+        },
+      };
+
       if (profileFile) {
-        submissionData.append("profilePic", profileFile);
+        if (profileFile.size > MAX_UPLOAD_FILE_SIZE) {
+          toast.error("Profile photo must be under 10MB");
+          return;
+        }
+
+        const authRes = await api.post("/api/profile/uploadAuth", {
+          fileName: profileFile.name,
+          contentType: profileFile.type,
+          fileSize: profileFile.size,
+        });
+        const { key, uploadUrl } = authRes.data;
+
+        await axios.put(uploadUrl, profileFile, {
+          headers: { "Content-Type": profileFile.type },
+        });
+
+        submissionData.profilePic = key;
       }
 
-      const res = await api.put(`/api/updateProfile`, submissionData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
+      const res = await api.put(`/api/updateProfile`, submissionData);
 
       if (res.data?.success && store.userProfile) {
         store.setUserProfile({

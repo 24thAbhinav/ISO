@@ -8,7 +8,58 @@
 
 ## High-Level Architecture & Design
 
-Iso is built using **Next.js** for the frontend and **Node.js/Express** for the backend, backed by **PostgreSQL**, **Redis**, and **ImageKit**. The entire application is containerized using **Docker** and managed via **Docker Compose**.
+Iso is built using **Next.js** for the frontend and **Node.js/Express** for the backend, backed by **PostgreSQL**, **Redis**, and **AWS S3**. The entire application is containerized using **Docker** and managed via **Docker Compose**.
+
+### High-Level Design (HLD)
+
+```mermaid
+flowchart LR
+    subgraph Browser["Browser - Next.js 15 / React 19"]
+        UI["Upload & Gallery UI<br/>(Zustand stores)"]
+        AX["Axios API client<br/>JWT header + silent refresh"]
+    end
+
+    subgraph API["Express 5 Backend"]
+        RT["REST API /api/*"]
+        AUTH["JWT auth middleware"]
+        PRESIGN["Presign & validate<br/>MIME, 10MB cap, user-scoped keys"]
+        COMPLETE["Upload completion<br/>HeadObject verify + enqueue"]
+        GALLERY["Gallery serializers<br/>S3 key -> public URL"]
+    end
+
+    subgraph BG["Background Processing"]
+        Q["BullMQ uploadQueue"]
+        W["Worker process<br/>Sharp WebP thumbnail"]
+    end
+
+    DB[("PostgreSQL<br/>users · photos · refresh_tokens")]
+    REDIS[("Redis<br/>BullMQ")]
+    S3[("AWS S3<br/>photos/ · profiles/ · thumbnails")]
+
+    UI --> AX
+    AX -->|"HTTPS JSON"| RT
+    RT --> AUTH
+    AUTH --> PRESIGN
+    AUTH --> COMPLETE
+    RT --> GALLERY
+
+    PRESIGN -->|"presigned PUT URL"| AX
+    AX -->|"direct PUT (file bytes)"| S3
+    PRESIGN --> DB
+    COMPLETE --> DB
+    GALLERY --> DB
+
+    COMPLETE -->|"add job"| Q
+    Q --- REDIS
+    Q --> W
+    W -->|"GetObject original"| S3
+    W -->|"PutObject thumbnail"| S3
+    W -->|"status updates"| DB
+
+    S3 -->|"public GET (images)"| UI
+```
+
+Upload path: the browser never sends file bytes through Express - the backend validates, creates the photo rows, and returns presigned PUT URLs; the browser uploads straight to S3, then asks the backend to verify and queue thumbnail processing. Reads are public S3 GETs of originals/thumbnails.
 
 ### System Diagram & Flow
 
@@ -23,15 +74,17 @@ Iso is built using **Next.js** for the frontend and **Node.js/Express** for the 
 
 3. **Background Worker (BullMQ + Redis)**
    - **Asynchronous Processing**: Image uploads are offloaded to a background worker to ensure the main API remains fast and responsive. 
-   - Powered by **BullMQ** and **Redis**, the worker handles batch image uploads to ImageKit.
+   - Powered by **BullMQ** and **Redis**, the worker downloads uploaded originals from S3, generates WebP thumbnails with **Sharp**, uploads them back to S3, and updates photo statuses.
 
 4. **Database (PostgreSQL)**
    - No ORMs (like Prisma/TypeORM) are used. The platform queries Postgres using native raw SQL via the `pg` pool library for maximum performance and precise schema control.
    - **Auto-Migrations**: The backend automatically validates and configures the database schema on startup against `backend/schema.sql`.
 
-5. **Storage (ImageKit)**
-   - The frontend never directly exposes API keys to cloud storage providers. 
-   - Images are uploaded as `multipart/form-data`. The background worker pushes the buffer to **ImageKit**, retrieving optimized URLs to securely store in the database.
+5. **Storage (AWS S3)**
+   - The backend never receives image bytes. It validates the request (auth, MIME type, 10MB size cap), creates the photo record, and returns short-lived presigned **PUT** URLs.
+   - The browser uploads each file directly to S3, then calls `POST /api/photo/uploadComplete`; the backend verifies the object with `HeadObject` and enqueues thumbnail processing.
+   - Object keys are generated server-side and namespaced per user: `photos/{userId}/{uuid}/original.{ext}`, `photos/{userId}/{uuid}/thumbnail.webp`, `profiles/{userId}/{uuid}.{ext}`.
+   - Only reads are public (gallery is public by design); writes require presigned URLs. AWS credentials never reach the frontend.
 
 ---
 
@@ -68,7 +121,7 @@ Iso utilizes an industry-standard, deeply secure double-token system:
 - **Database**: PostgreSQL (Raw SQL via `pg`)
 - **Queue/Cache**: Redis + BullMQ
 - **Authentication**: JWT + Cookie Parser + Bcrypt
-- **Storage**: Multer + ImageKit SDK
+- **Storage**: AWS S3 (presigned PUT uploads) + Sharp thumbnails
 
 ### **DevOps & Deployment**
 - **Containerization**: Docker & Docker Compose
@@ -102,11 +155,64 @@ DATABASE_URL=postgres://postgres:password@localhost:5432/iso
 JWT_SECRET=your_super_secret_access_key
 REFRESH_TOKEN_SECRET=your_super_secret_refresh_key
 
-# ImageKit Storage
-IMAGEKIT_PUBLICKEY=your_public_key
-IMAGEKIT_PRIVATEKEY=your_private_key
-IMAGEKIT_URLENDPOINT=https://ik.imagekit.io/your_id
+# AWS S3 Storage
+AWS_REGION=us-east-1
+S3_BUCKET_NAME=your_bucket_name
+AWS_ACCESS_KEY_ID=your_access_key
+AWS_SECRET_ACCESS_KEY=your_secret_key
+# Optional
+PRESIGNED_URL_EXPIRY_SECONDS=900
+S3_PUBLIC_BASE_URL=
 ```
+
+The frontend also needs `NEXT_PUBLIC_S3_HOSTNAME` (e.g. `your-bucket.s3.us-east-1.amazonaws.com`) so `next/image` can load photos from S3.
+
+### S3 Bucket Setup
+
+1. **Create the bucket** (General purpose, same region as `AWS_REGION`). Keep default encryption (SSE-S3) and disable Object Lock/versioning if you don't need them.
+2. **Block Public Access**: reads must be public for the gallery, so turn *Block all public access* **off** (at minimum the two policy-related toggles). Do not grant public write.
+3. **Bucket policy** (public read of objects only - no listing, no writes):
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PublicReadGetObject",
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::YOUR-BUCKET-NAME/*"
+    }
+  ]
+}
+```
+4. **CORS** (browser uploads fail without it):
+```json
+[
+  {
+    "AllowedOrigins": ["http://localhost:3000", "https://your-frontend-domain"],
+    "AllowedMethods": ["PUT", "GET"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3000
+  }
+]
+```
+5. **IAM permissions** for the backend user/role:
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"],
+      "Resource": "arn:aws:s3:::YOUR-BUCKET-NAME/*"
+    }
+  ]
+}
+```
+6. **Recommended lifecycle rule**: expire objects under `photos/`/`profiles/` that were never completed, and add a SQL cleanup for rows stuck in `uploading` (abandoned uploads). The app never deletes an original just because thumbnail processing failed.
+7. **Test an upload**: log in, open your profile, upload a photo through the UI, and confirm `PUT https://<presigned-url>` returns 200 in the browser network tab, then `POST /api/photo/uploadComplete` returns `{ "success": true }` and the thumbnail appears.
 
 *(Note: The `docker-compose.yml` automatically ignores the `DATABASE_URL` inside `.env` and overwrites it to connect to the Docker DB container).*
 

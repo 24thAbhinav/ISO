@@ -5,15 +5,12 @@ const backendUrl =
     ? "https://shuttrspace-backend.onrender.com"
     : "http://localhost:8000"; // your local backend port
 
+const s3Hostname = process.env.NEXT_PUBLIC_S3_HOSTNAME;
+
 const nextConfig: NextConfig = {
   reactStrictMode: false,
   images: {
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "ik.imagekit.io",
-      },
-    ],
+    remotePatterns: s3Hostname ? [{ protocol: "https", hostname: s3Hostname }] : [],
   },
 };
 
