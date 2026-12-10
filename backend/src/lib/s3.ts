@@ -5,7 +5,13 @@ dotenv.config();
 
 const region = process.env.AWS_REGION || "us-east-1";
 
-export const s3 = new S3Client({ region });
+export const s3 = new S3Client({
+  region,
+  // Presigned PUT URLs must not carry a checksum computed from an empty body,
+  // otherwise S3 rejects the real upload with a checksum mismatch.
+  requestChecksumCalculation: "WHEN_REQUIRED",
+  responseChecksumValidation: "WHEN_REQUIRED",
+});
 
 export const S3_BUCKET = process.env.S3_BUCKET_NAME || process.env.AWS_BUCKET_NAME || "";
 
