@@ -21,41 +21,36 @@ export default function InfiniteScrollGallery() {
   const resetPhotos = usePhotoGalleryStore((state) => state.resetPhotos);
   const store = useProfileStore();
 
-  const [page, setPage] = useState(0);
-  const [hasMore, setHasMore] = useState(true);
+  // undefined = not fetched yet, null = no more pages, { createdAt, id } = start of the next page
+  const [next, setNext] = useState<{ createdAt: string; id: number } | null>();
   const [loading, setLoading] = useState(false);
+  const hasMore = next !== null;
 
   const loaderRef = useRef<HTMLDivElement | null>(null);
 
   const fetchMore = useCallback(async () => {
     if (loading || !hasMore) return;
 
+    setLoading(true);
     try {
-      setLoading(true);
-      const res = await api.get(
-        `/api/photo/getInfinitePhotos?skip=${page * 20}&take=20`
-      );
+      // axios omits undefined params, so the first page is requested without a cursor
+      const { data } = await api.get("/api/photo/getInfinitePhotos", {
+        params: { take: 20, beforeCreatedAt: next?.createdAt, beforeId: next?.id },
+      });
 
-      const newBatch = res.data;
-      if (newBatch.length === 0) {
-        setHasMore(false);
-        return;
-      }
-
-      addPhotos(newBatch);
-      setPage((prev) => prev + 1);
+      addPhotos(data.photos);
+      setNext(data.next);
     } catch (error) {
       console.error("fetch error", error);
     } finally {
       setLoading(false);
     }
-  }, [loading, hasMore, page, addPhotos]);
+  }, [loading, hasMore, next, addPhotos]);
 
   // Initial reset - ONLY on mount
   useEffect(() => {
     resetPhotos();
-    setPage(0);
-    setHasMore(true);
+    setNext(undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

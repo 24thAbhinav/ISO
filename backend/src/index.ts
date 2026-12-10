@@ -443,24 +443,49 @@ app.get("/api/photo/getPhotos/:slug", async (req: Request, res: Response) => {
 
 app.get("/api/photo/getInfinitePhotos", async (req: Request, res: Response) => {
   try {
-    const skip = parseInt(req.query.skip as string) || 0;
-    const take = parseInt(req.query.take as string) || 20;
-    const result = await pool.query(
-      `SELECT p.id, p.title, p.tags, p.thumbnail_key, p.image_key,
+    const take = Math.min(Math.max(parseInt(req.query.take as string) || 20, 1), 50);
+
+    const beforeCreatedAt = req.query.beforeCreatedAt as string | undefined;
+    const beforeId = Number(req.query.beforeId);
+    const cursor =
+      beforeCreatedAt && Number.isInteger(beforeId) && beforeId > 0 && !Number.isNaN(new Date(beforeCreatedAt).getTime())
+        ? { createdAt: beforeCreatedAt, id: beforeId }
+        : null;
+
+    const selectQuery = `SELECT p.id, p.title, p.tags, p.thumbnail_key, p.image_key,
               p.location, p.cameraname, p.lens, p.aperture, p.iso, p.shutterspeed, p.created_at as "createdAt",
               u.name as "uploaderName", u.profile_pic as "uploaderProfilePic", u.slug as "uploaderSlug"
        FROM photos p
-       JOIN users u ON p.user_id = u.id
-       ORDER BY p.created_at DESC LIMIT $1 OFFSET $2`,
-      [take, skip]
-    );
+       JOIN users u ON p.user_id = u.id`;
 
-    res.json(
-      result.rows.map(({ uploaderProfilePic, ...row }) => ({
-        ...toPublicPhoto(row),
-        uploaderProfilePic: uploaderProfilePic ? s3PublicUrl(uploaderProfilePic) : null,
-      }))
-    );
+    let result;
+    if (!cursor) {
+      result = await pool.query(
+        `${selectQuery}
+         ORDER BY p.created_at DESC, p.id DESC
+         LIMIT $1`,
+        [take]
+      );
+    } else {
+      result = await pool.query(
+        `${selectQuery}
+         WHERE (p.created_at, p.id) < ($1::timestamptz, $2)
+         ORDER BY p.created_at DESC, p.id DESC
+         LIMIT $3`,
+        [cursor.createdAt, cursor.id, take]
+      );
+    }
+
+    const photos = result.rows.map(({ uploaderProfilePic, ...row }) => ({
+      ...toPublicPhoto(row),
+      uploaderProfilePic: uploaderProfilePic ? s3PublicUrl(uploaderProfilePic) : null,
+    }));
+    const last = result.rows[result.rows.length - 1];
+
+    res.json({
+      photos,
+      next: photos.length === take && last ? { createdAt: last.createdAt, id: last.id } : null,
+    });
   } catch (error) {
     res.status(500).json({ error: "Could not fetch photos" });
   }
