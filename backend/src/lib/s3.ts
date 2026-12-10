@@ -36,18 +36,10 @@ export const extensionForContentType = (contentType: string): string => {
   }
 };
 
-const isHttpUrl = (value: string): boolean => /^https?:\/\//i.test(value);
-
 export const s3PublicUrl = (key: string): string => {
   const base = process.env.S3_PUBLIC_BASE_URL?.replace(/\/+$/, "");
   if (base) return `${base}/${key}`;
   return `https://${S3_BUCKET}.s3.${region}.amazonaws.com/${key}`;
-};
-
-// Resolves a value that may be an S3 key (new rows) or a legacy full URL (ImageKit/seed rows).
-export const resolveStoredImageUrl = (value?: string | null): string | null => {
-  if (!value) return null;
-  return isHttpUrl(value) ? value : s3PublicUrl(value);
 };
 
 export const buildPhotoKeyPrefix = (userId: number, uploadId: string): string =>

@@ -26,7 +26,7 @@ import {
   buildProfileKey,
   isOwnedUploadKey,
   PRESIGNED_URL_EXPIRY_SECONDS,
-  resolveStoredImageUrl,
+  s3PublicUrl,
   s3,
   S3_BUCKET,
 } from "./lib/s3";
@@ -225,7 +225,7 @@ app.get("/api/getProfile/:slug", async (req: Request, res: Response) => {
     if (result.rows.length === 0) return res.status(404).json({ error: "Profile not found" });
 
     const profile = result.rows[0];
-    res.json({ profile: { ...profile, profilePic: resolveStoredImageUrl(profile.profilePic) } });
+    res.json({ profile: { ...profile, profilePic: profile.profilePic ? s3PublicUrl(profile.profilePic) : null } });
   } catch (error) {
     res.status(500).json({ error: "Failed to fetch profile" });
   }
@@ -300,7 +300,7 @@ app.put("/api/updateProfile", authenticateToken, async (req: AuthRequest, res: R
     res.json({
       success: true,
       message: "Profile updated successfully",
-      profilePic: resolveStoredImageUrl(result.rows[0]?.profile_pic),
+      profilePic: result.rows[0]?.profile_pic ? s3PublicUrl(result.rows[0].profile_pic) : null,
     });
   } catch (error) {
     console.error(error);
@@ -402,7 +402,7 @@ app.get("/api/photo/status/:batchId", authenticateToken, async (req: AuthRequest
   try {
     const { batchId } = req.params;
     const result = await pool.query(
-      `SELECT id, status, image_key, thumbnail_key, image_url, thumbnail_url
+      `SELECT id, status, image_key, thumbnail_key
        FROM photos WHERE batch_id = $1 AND user_id = $2 ORDER BY id`,
       [batchId, req.user?.id]
     );
@@ -427,7 +427,7 @@ app.get("/api/photo/getPhotos/:slug", async (req: Request, res: Response) => {
     if (userResult.rows.length === 0) return res.status(404).json({ error: "Profile not found" });
 
     const photosResult = await pool.query(
-      `SELECT id, title, tags, thumbnail_url, image_url, thumbnail_key, image_key,
+      `SELECT id, title, tags, thumbnail_key, image_key,
               location, cameraname, lens, aperture, iso, shutterspeed, status, batch_id, created_at as "createdAt"
        FROM photos WHERE user_id = $1 ORDER BY created_at DESC`,
       [userResult.rows[0].id]
@@ -446,7 +446,7 @@ app.get("/api/photo/getInfinitePhotos", async (req: Request, res: Response) => {
     const skip = parseInt(req.query.skip as string) || 0;
     const take = parseInt(req.query.take as string) || 20;
     const result = await pool.query(
-      `SELECT p.id, p.title, p.tags, p.thumbnail_url, p.image_url, p.thumbnail_key, p.image_key,
+      `SELECT p.id, p.title, p.tags, p.thumbnail_key, p.image_key,
               p.location, p.cameraname, p.lens, p.aperture, p.iso, p.shutterspeed, p.created_at as "createdAt",
               u.name as "uploaderName", u.profile_pic as "uploaderProfilePic", u.slug as "uploaderSlug"
        FROM photos p
@@ -458,7 +458,7 @@ app.get("/api/photo/getInfinitePhotos", async (req: Request, res: Response) => {
     res.json(
       result.rows.map(({ uploaderProfilePic, ...row }) => ({
         ...toPublicPhoto(row),
-        uploaderProfilePic: resolveStoredImageUrl(uploaderProfilePic),
+        uploaderProfilePic: uploaderProfilePic ? s3PublicUrl(uploaderProfilePic) : null,
       }))
     );
   } catch (error) {

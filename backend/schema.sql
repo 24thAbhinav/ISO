@@ -25,8 +25,8 @@ CREATE TABLE IF NOT EXISTS photos (
     aperture VARCHAR(255),
     iso VARCHAR(255),
     shutterspeed VARCHAR(255),
-    thumbnail_url TEXT NOT NULL,
-    image_url TEXT NOT NULL,
+    image_key TEXT,
+    thumbnail_key TEXT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     batch_id UUID,
     status VARCHAR(20) DEFAULT 'completed',
@@ -52,7 +52,7 @@ CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens(user_id)
 -- S3 migration (idempotent upgrades for existing installations)
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS image_key TEXT;
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS thumbnail_key TEXT;
-ALTER TABLE photos ALTER COLUMN image_url DROP NOT NULL;
-ALTER TABLE photos ALTER COLUMN thumbnail_url DROP NOT NULL;
+ALTER TABLE photos DROP COLUMN IF EXISTS image_url;
+ALTER TABLE photos DROP COLUMN IF EXISTS thumbnail_url;
 CREATE INDEX IF NOT EXISTS idx_photos_batch_id ON photos(batch_id);
 CREATE INDEX IF NOT EXISTS idx_photos_status ON photos(status);

@@ -1,35 +1,40 @@
 import { describe, expect, it } from "vitest";
-import { serializePhotoUrls, summarizeBatchStatus } from "./photo";
+import { serializePhotoUrls, summarizeBatchStatus, toPublicPhoto } from "./photo";
+
+const baseUrl = "https://test-bucket.s3.us-east-1.amazonaws.com";
 
 describe("serializePhotoUrls", () => {
-  it("prefers S3 keys over legacy url columns", () => {
+  it("resolves S3 keys to public urls", () => {
     expect(
       serializePhotoUrls({
         image_key: "photos/1/a/original.jpg",
         thumbnail_key: "photos/1/a/thumbnail.webp",
-        image_url: "https://ik.imagekit.io/old.jpg",
-        thumbnail_url: "https://ik.imagekit.io/old-thumb.jpg",
       })
     ).toEqual({
-      imageUrl: "https://test-bucket.s3.us-east-1.amazonaws.com/photos/1/a/original.jpg",
-      thumbnailUrl: "https://test-bucket.s3.us-east-1.amazonaws.com/photos/1/a/thumbnail.webp",
+      imageUrl: `${baseUrl}/photos/1/a/original.jpg`,
+      thumbnailUrl: `${baseUrl}/photos/1/a/thumbnail.webp`,
     });
   });
 
-  it("falls back to legacy urls when no key exists", () => {
-    expect(
-      serializePhotoUrls({
-        image_url: "https://picsum.photos/seed/1/800/600",
-        thumbnail_url: "https://picsum.photos/seed/1/400/300",
-      })
-    ).toEqual({
-      imageUrl: "https://picsum.photos/seed/1/800/600",
-      thumbnailUrl: "https://picsum.photos/seed/1/400/300",
+  it("returns null when a key is missing", () => {
+    expect(serializePhotoUrls({ image_key: "photos/1/a/original.jpg" })).toEqual({
+      imageUrl: `${baseUrl}/photos/1/a/original.jpg`,
+      thumbnailUrl: null,
     });
-  });
-
-  it("returns null when nothing is stored", () => {
     expect(serializePhotoUrls({})).toEqual({ imageUrl: null, thumbnailUrl: null });
+  });
+});
+
+describe("toPublicPhoto", () => {
+  it("strips raw key columns and resolves urls", () => {
+    expect(
+      toPublicPhoto({ id: 5, title: "Mountains", image_key: "photos/1/a/original.jpg", thumbnail_key: "photos/1/a/thumbnail.webp" })
+    ).toEqual({
+      id: 5,
+      title: "Mountains",
+      imageUrl: `${baseUrl}/photos/1/a/original.jpg`,
+      thumbnailUrl: `${baseUrl}/photos/1/a/thumbnail.webp`,
+    });
   });
 });
 

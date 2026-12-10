@@ -6,7 +6,6 @@ import {
   buildThumbnailKey,
   extensionForContentType,
   isOwnedUploadKey,
-  resolveStoredImageUrl,
   s3PublicUrl,
 } from "./s3";
 
@@ -42,16 +41,5 @@ describe("s3 url resolution", () => {
     expect(s3PublicUrl("photos/1/a/original.jpg")).toBe(
       "https://test-bucket.s3.us-east-1.amazonaws.com/photos/1/a/original.jpg"
     );
-  });
-
-  it("keeps legacy full urls and resolves keys", () => {
-    expect(resolveStoredImageUrl("https://ik.imagekit.io/old/photo.jpg")).toBe(
-      "https://ik.imagekit.io/old/photo.jpg"
-    );
-    expect(resolveStoredImageUrl("photos/1/a/original.jpg")).toBe(
-      "https://test-bucket.s3.us-east-1.amazonaws.com/photos/1/a/original.jpg"
-    );
-    expect(resolveStoredImageUrl(null)).toBeNull();
-    expect(resolveStoredImageUrl("")).toBeNull();
   });
 });
