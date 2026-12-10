@@ -30,6 +30,15 @@ const gradientSvg = (width: number, height: number, hue: number, label?: string)
 const renderJpeg = (width: number, height: number, hue: number, label?: string) =>
   sharp(Buffer.from(gradientSvg(width, height, hue, label))).jpeg({ quality: 82 }).toBuffer();
 
+// Stock photo source: the trailing number is the seed, so each index is a different image.
+const stockPhotoUrl = (index: number) => `https://picsum.photos/seed/${index}/1000/750`;
+
+const downloadStockPhoto = async (index: number): Promise<Buffer> => {
+  const response = await fetch(stockPhotoUrl(index));
+  if (!response.ok) throw new Error(`Stock photo ${index} download failed: HTTP ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
+};
+
 const putObject = (key: string, body: Buffer, contentType: string) =>
   s3.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, Body: body, ContentType: contentType }));
 
@@ -68,7 +77,7 @@ async function main() {
     const key = buildOriginalKey(userId, uploadId, "image/jpeg");
     const thumbnailKey = buildThumbnailKey(userId, uploadId);
 
-    const original = await renderJpeg(800, 600, (i * 37) % 360, `Dummy Photo ${i + 1}`);
+    const original = await downloadStockPhoto(i + 1);
     const thumbnail = await sharp(original)
       .resize({ width: 400, withoutEnlargement: true })
       .webp({ quality: 70 })
