@@ -4,6 +4,7 @@ import { useProfileStore } from "@/store/useProfileStore";
 import Image from "next/image";
 
 import { calculateAge } from "@/utils/dateUtils";
+import { DEFAULT_PROFILE_PIC } from "@/lib/defaults";
 import NameSocialBar from "./NameSocialBar";
 import Tags from "./Tags";
 type HeaderProps = {
@@ -17,7 +18,7 @@ function Header({ setSettingModalStatus }: HeaderProps) {
     <div className="flex flex-col  items-center sm:flex-row sm:items-start  sm:gap-5 ">
       <div className="w-full max-w-80 sm:w-64 aspect-square rounded-[20px] overflow-hidden shrink-0">
         <img
-          src={store.userProfile.profilePic}
+          src={store.userProfile.profilePic || DEFAULT_PROFILE_PIC}
           alt={store.userProfile.name}
           className="w-full h-full object-cover"
         />

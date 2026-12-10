@@ -3,6 +3,7 @@ import React from "react";
 import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
 import { useProfileStore } from "@/store/useProfileStore";
+import { DEFAULT_PROFILE_PIC } from "@/lib/defaults";
 
 const ImageDetails = () => {
   const store = useProfileStore();
@@ -104,13 +105,11 @@ const ImageDetails = () => {
                 {/* Photographer row */}
                 <div className="px-6 py-4 border-b border-white/8 flex items-center gap-3">
                   <div className="w-9 h-9 rounded-full overflow-hidden border border-white/10 flex-shrink-0">
-                    {photo.uploaderProfilePic || store.userProfile?.profilePic ? (
-                      <img src={photo.uploaderProfilePic || store.userProfile?.profilePic} alt={photo.uploaderName || store.userProfile?.name} className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="w-full h-full bg-white/10 flex items-center justify-center text-white/30 text-sm">
-                        {(photo.uploaderName || store.userProfile?.name)?.[0]?.toUpperCase() || "?"}
-                      </div>
-                    )}
+                    <img
+                      src={photo.uploaderProfilePic || store.userProfile?.profilePic || DEFAULT_PROFILE_PIC}
+                      alt={photo.uploaderName || store.userProfile?.name}
+                      className="w-full h-full object-cover"
+                    />
                   </div>
                   <div>
                     <p className="text-white text-sm font-medium capitalize">{photo.uploaderName || store.userProfile?.name || "Anonymous"}</p>

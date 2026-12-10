@@ -6,6 +6,7 @@ import toast from "react-hot-toast";
 import { useProfileStore } from "@/store/useProfileStore";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useRouter } from "next/navigation";
+import { DEFAULT_PROFILE_PIC } from "@/lib/defaults";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -125,7 +126,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
     }
   };
 
-  const currentPic = previewUrl || store.userProfile?.profilePic;
+  const currentPic = previewUrl || store.userProfile?.profilePic || DEFAULT_PROFILE_PIC;
 
   return (
     <AnimatePresence>
